@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
 import { EnviarArchivoDto } from './dto/send-file.dto';
-import { AgregarParticipantesDto, CrearGrupoDto } from './dto/create-group.dto';
+import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
 
 @Injectable()
 export class WhatsappService {
@@ -220,4 +220,29 @@ export class WhatsappService {
     if (numero.startsWith(codigo.toString())) return `${numero}@c.us`;
     return `${codigo}${numero}@c.us`;
   }
+
+
+  // todo solo funciona con -> 198114057126134@lid
+  /** 🔹 Promover participante a administrador */
+  async promoverParticipante(dto: PromoteParticipantDto) {
+    const sesion: string = process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    try {
+      const resultado = await cliente.promoteParticipant(dto.idGrupo, dto.participantId);
+      if (resultado) {
+        return { exito: true, mensaje: `Participante ${dto.participantId} promovido a administrador en el grupo ${dto.idGrupo}` };
+      } else {
+        return { exito: false, mensaje: 'No se pudo promover al participante' };
+      }
+    } catch (error) {
+      this.logger.error(`Error promoviendo participante: ${error}`);
+      return { exito: false, mensaje: `Error: ${error}` };
+    }
+  }
+
 }

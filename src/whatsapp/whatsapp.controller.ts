@@ -1,7 +1,7 @@
 import { Controller, Post, Body, Param, Get, Query } from '@nestjs/common';
 import { WhatsappService } from './whatsapp.service';
 import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
-import { AgregarParticipantesDto, CrearGrupoDto } from './dto/create-group.dto';
+import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
 import { EnviarArchivoDto } from './dto/send-file.dto';
 
 @Controller('whatsapp')
@@ -64,5 +64,11 @@ export class WhatsappController {
     }
 
     return this.whatsappService.enviarMensajeAGrupo(dto);
+  }
+
+  /** 🔹 Promover participante a administrador */
+  @Post('promote-participant')
+  async promoverParticipante(@Body() dto: PromoteParticipantDto) {
+    return this.whatsappService.promoverParticipante(dto);
   }
 }

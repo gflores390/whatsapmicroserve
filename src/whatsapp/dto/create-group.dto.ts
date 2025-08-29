@@ -35,3 +35,14 @@ export class AgregarParticipantesDto {
     @IsNumber()
     codigoPais?: number; // por defecto 591
 }
+
+
+export class PromoteParticipantDto {
+    @IsString()
+    @IsNotEmpty()
+    idGrupo: string;
+
+    @IsString()
+    @IsNotEmpty()
+    participantId: string;
+}
