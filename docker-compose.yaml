@@ -1,0 +1,22 @@
+services:
+  app:
+    container_name: nestjs-whats
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nestjs-whats:28082025
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app
+    # user: "${UID}:${GID}" 
+    networks:
+      - db_network
+      - web_network
+    
+networks:
+  db_network:
+    external: true
+  web_network:
+    external: true
+

@@ -1,0 +1,223 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { create, Whatsapp } from '@wppconnect-team/wppconnect';
+import * as fs from 'fs';
+import * as path from 'path';
+import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
+import { EnviarArchivoDto } from './dto/send-file.dto';
+import { AgregarParticipantesDto, CrearGrupoDto } from './dto/create-group.dto';
+
+@Injectable()
+export class WhatsappService {
+  private readonly logger = new Logger(WhatsappService.name);
+  private sesiones: Map<string, Whatsapp> = new Map();
+  private rutaTokens = path.resolve(process.env.FOLDER_NAME_TOKEN || 'tokens');
+
+  constructor() {
+    this.restaurarSesiones();
+  }
+
+  /** 🔹 Restaurar sesiones guardadas al iniciar servidor */
+  private async restaurarSesiones() {
+    if (!fs.existsSync(this.rutaTokens)) fs.mkdirSync(this.rutaTokens, { recursive: true });
+    const carpetas = fs.readdirSync(this.rutaTokens);
+    for (const carpeta of carpetas) {
+      await this.iniciarSesion(carpeta);
+    }
+  }
+
+  /** 🔹 Iniciar sesión */
+  async iniciarSesion(nombreSesion?: string, mostrarQr = false): Promise<Whatsapp> {
+    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
+
+    if (this.sesiones.has(sesion)) {
+      const cliente = this.sesiones.get(sesion) as Whatsapp;
+      return cliente;
+    }
+
+    this.logger.log(`Iniciando sesión: ${sesion}`);
+
+    const cliente = await create({
+      session: sesion,
+      catchQR: (qrBase64, qrAscii) => {
+        if (mostrarQr || process.env.WP_LOG_QR === 'true') {
+          this.logger.warn(`Escanea este QR para la sesión: ${sesion}`);
+          console.log(qrAscii);
+        }
+      },
+      statusFind: (estado, sesion) => {
+        this.logger.log(`Sesión ${sesion} estado: ${estado}`);
+      },
+      folderNameToken: this.rutaTokens,
+      headless: true,
+      puppeteerOptions: {
+        args: [
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage',
+          '--disable-background-timer-throttling',
+          '--disable-renderer-backgrounding',
+          '--disable-infobars'
+        ],
+      },
+    });
+
+    this.sesiones.set(sesion, cliente);
+    return cliente;
+  }
+
+  /** 🔹 Cerrar sesión y eliminar token */
+  async cerrarSesion(nombreSesion: string) {
+    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    const cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (cliente) {
+      await cliente.close();
+      this.sesiones.delete(sesion);
+
+      const carpetaSesion = path.join(this.rutaTokens, sesion);
+      if (fs.existsSync(carpetaSesion)) fs.rmSync(carpetaSesion, { recursive: true, force: true });
+
+      this.logger.log(`Sesión ${sesion} cerrada y eliminada`);
+      return { exito: true, mensaje: `Sesión ${sesion} cerrada y eliminada` };
+    }
+
+    return { exito: false, mensaje: 'Sesión no encontrada' };
+  }
+
+  /** 🔹 Verificar estado de sesión */
+  async verificarSesion(nombreSesion?: string) {
+    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    const cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) return { conectado: false };
+
+    return { conectado: await cliente.isConnected() };
+  }
+
+  /** 🔹 Enviar mensaje de texto */
+  async enviarMensaje(dto: EnviarMensajeDto) {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    const codigo = dto.codigoPais || 591;
+    const destino = this.normalizarNumero(dto.numeroDestino, codigo);
+
+    await cliente.sendText(destino, dto.mensaje);
+    return { exito: true, mensaje: `Mensaje enviado a ${destino}` };
+  }
+
+  /** 🔹 Enviar archivo */
+  async enviarArchivo(dto: EnviarArchivoDto) {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    const destino = this.normalizarNumero(dto.numeroDestino);
+    await cliente.sendFile(destino, dto.urlArchivo, 'archivo', dto.descripcion || '');
+    return { exito: true, mensaje: `Archivo enviado a ${destino}` };
+  }
+
+  /** 🔹 Buscar grupo por nombre con normalización seguro */
+  async buscarGrupoPorNombre(nombreSesion: string | undefined, nombreGrupo: string) {
+    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    // Esperamos un momento para asegurar que la lista de grupos se actualizó
+    await new Promise(res => setTimeout(res, 1500));
+
+    const normalize = (s?: string) =>
+      s
+        ? s
+          .normalize('NFD') // quitar acentos
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '') // quitar emojis
+          .replace(/["'“”‘’]/g, '')
+          .replace(/[^\p{L}\p{N}\s]/gu, '') // solo letras, números y espacios
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase()
+        : '';
+
+    const grupos = await cliente.getAllGroups();
+    // console.log('Grupos encontrados:', grupos.map(g => `"${g.name}"`));
+
+    const grupoEncontrado = grupos.find(g => g.name && normalize(g.name).includes(normalize(nombreGrupo)));
+
+    if (!grupoEncontrado) {
+      return { exito: false, mensaje: 'Grupo no encontrado' };
+    }
+
+    return { exito: true, grupo: { id: grupoEncontrado.id, nombre: grupoEncontrado.name } };
+  }
+
+  /** 🔹 Enviar mensaje a grupo */
+  async enviarMensajeAGrupo(dto: EnviarMensajeGrupoDto) {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    await cliente.sendText(dto.idGrupo, dto.mensaje);
+    return { exito: true, mensaje: `Mensaje enviado al grupo ${dto.idGrupo}` };
+  }
+
+
+  /** 🔹 Crear grupo */
+  async crearGrupo(dto: CrearGrupoDto) {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    const codigo = dto.codigoPais || 591;
+    const participantes = dto.participantes.map(num => this.normalizarNumero(num, codigo));
+    const grupo = await cliente.createGroup(dto.nombreGrupo, participantes);
+
+    return { exito: true, grupo };
+  }
+
+  /** 🔹 Agregar participantes a un grupo existente */
+  async agregarParticipantes(dto: AgregarParticipantesDto) {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+
+    const codigo = dto.codigoPais || 591;
+    const numerosNormalizados = dto.participantes.map(num => this.normalizarNumero(num, codigo));
+
+    for (const numero of numerosNormalizados) {
+      try {
+        await cliente.addParticipant(dto.idGrupo, numero);
+      } catch (error) {
+        this.logger.warn(`No se pudo agregar ${numero} al grupo ${dto.idGrupo}: ${error}`);
+      }
+    }
+
+    return { exito: true, mensaje: `Participantes agregados al grupo ${dto.idGrupo}` };
+  }
+
+  /** 🔹 Normalizar número a formato WhatsApp */
+  private normalizarNumero(numero: string, codigo = 591): string {
+    if (numero.includes('@c.us')) return numero;
+    if (numero.startsWith(codigo.toString())) return `${numero}@c.us`;
+    return `${codigo}${numero}@c.us`;
+  }
+}
