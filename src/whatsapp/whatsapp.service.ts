@@ -186,9 +186,24 @@ export class WhatsappService {
 
     const codigo = dto.codigoPais || 591;
     const participantes = dto.participantes.map(num => this.normalizarNumero(num, codigo));
-    const grupo = await cliente.createGroup(dto.nombreGrupo, participantes);
+    const administradores = dto.administradores.map(num => this.normalizarNumero(num, codigo));
 
-    return { exito: true, grupo };
+    const admins = await cliente.createGroup(dto.nombreGrupo, administradores);
+    const idGrupo = admins.gid._serialized;
+
+    await Promise.all(
+      Object.values(admins.participants).map(
+        (p) => this.promoverParticipante({ idGrupo, participantId: p.wid })
+      )
+    );
+    const add =
+    {
+      "idGrupo": idGrupo,
+      "participantes": participantes
+    };
+    const grupo = await this.agregarParticipantes(add);
+
+    return { exito: true };
   }
 
   /** 🔹 Agregar participantes a un grupo existente */

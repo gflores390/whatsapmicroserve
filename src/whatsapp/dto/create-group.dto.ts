@@ -16,6 +16,10 @@ export class CrearGrupoDto {
     @IsArray({ message: 'Los participantes deben ser un arreglo.' })
     @IsNotEmpty({ message: 'Debe haber al menos un participante.' })
     participantes: string[];
+
+    @IsArray({ message: 'Los administradores deben ser un arreglo.' })
+    @IsNotEmpty({ message: 'Debe haber al menos un administrador.' })
+    administradores: string[];
 }
 
 export class AgregarParticipantesDto {
