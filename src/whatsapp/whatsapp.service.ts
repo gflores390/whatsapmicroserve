@@ -202,7 +202,7 @@ export class WhatsappService {
       "participantes": participantes
     };
     const grupo = await this.agregarParticipantes(add);
-
+    await cliente.leaveGroup(idGrupo);
     return { exito: true };
   }
 
