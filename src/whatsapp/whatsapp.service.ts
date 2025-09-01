@@ -191,19 +191,53 @@ export class WhatsappService {
     const admins = await cliente.createGroup(dto.nombreGrupo, administradores);
     const idGrupo = admins.gid._serialized;
 
+    const creadorWid = administradores[0].includes('@c.us')
+      ? administradores[0]
+      : `${administradores[0]}@c.us`;
+
     await Promise.all(
-      Object.values(admins.participants).map(
-        (p) => this.promoverParticipante({ idGrupo, participantId: p.wid })
-      )
-    );
-    const add =
-    {
-      "idGrupo": idGrupo,
-      "participantes": participantes
+      Object.values(admins.participants)
+        .filter(p => p.wid !== creadorWid)
+        .map(async (p) => {
+          try {
+            await this.promoverParticipante({ idGrupo, participantId: p.wid });
+          } catch (error) {
+            this.logger.warn(`No se pudo promover a ${p.wid}: ${error}`);
+          }
+        }));
+
+    if (dto.descripcion) {
+      try {
+        await cliente.setGroupDescription(idGrupo, dto.descripcion);
+      } catch (error) {
+        this.logger.warn(`No se pudo establecer la descripción del grupo: ${error}`);
+      }
+    }
+
+    // 🔹 Generar link de invitación (una sola vez)
+    const inviteLink = await cliente.getGroupInviteLink(idGrupo);
+    const noAgregados: string[] = [];
+
+    for (const participante of participantes) {
+      try {
+        await this.agregarParticipantes({ idGrupo, participantes: [participante] });
+      } catch (error) {
+        noAgregados.push(participante);
+        try {
+          await cliente.sendText(participante, `No se pudo agregar al grupo. Únete usando este enlace: ${inviteLink}`);
+        } catch (error) {
+          this.logger.warn(`No se pudo enviar mensaje a ${participante}: ${error}`);
+        }
+      }
+    }
+
+    if (dto.salir) {
+      await cliente.leaveGroup(idGrupo);
+    }
+    return {
+      exito: true,
+      mensaje: `Grupo "${dto.nombreGrupo}" creado con éxito`
     };
-    const grupo = await this.agregarParticipantes(add);
-    await cliente.leaveGroup(idGrupo);
-    return { exito: true };
   }
 
   /** 🔹 Agregar participantes a un grupo existente */

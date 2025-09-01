@@ -1,4 +1,4 @@
-import { IsArray, IsNotEmpty, IsOptional, IsString, IsNumber } from 'class-validator';
+import { IsArray, IsNotEmpty, IsOptional, IsString, IsNumber, IsBoolean } from 'class-validator';
 
 export class CrearGrupoDto {
     @IsOptional()
@@ -13,6 +13,10 @@ export class CrearGrupoDto {
     @IsString({ message: 'El nombre del grupo debe ser texto válido.' })
     nombreGrupo: string;
 
+    @IsOptional()
+    @IsString({ message: 'La descripción debe ser texto válido.' })
+    descripcion?: string;
+
     @IsArray({ message: 'Los participantes deben ser un arreglo.' })
     @IsNotEmpty({ message: 'Debe haber al menos un participante.' })
     participantes: string[];
@@ -20,6 +24,10 @@ export class CrearGrupoDto {
     @IsArray({ message: 'Los administradores deben ser un arreglo.' })
     @IsNotEmpty({ message: 'Debe haber al menos un administrador.' })
     administradores: string[];
+
+    @IsOptional()
+    @IsBoolean({ message: 'El campo salir debe ser un valor booleano.' })
+    salir?: boolean = false;
 }
 
 export class AgregarParticipantesDto {
