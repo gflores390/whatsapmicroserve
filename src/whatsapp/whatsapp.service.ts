@@ -107,9 +107,10 @@ export class WhatsappService {
     const destino = this.normalizarNumero(dto.numeroDestino, codigo);
 
     await cliente.sendText(destino, dto.mensaje);
-    return { exito: true, mensaje: `Mensaje enviado a ${destino}` };
+    return { exito: true, mensaje: `Mensaje enviado a ${dto.numeroDestino}` };
   }
 
+  //  todo: no probado
   /** 🔹 Enviar archivo */
   async enviarArchivo(dto: EnviarArchivoDto) {
     const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
@@ -149,8 +150,9 @@ export class WhatsappService {
           .toLowerCase()
         : '';
 
-    const grupos = await cliente.getAllGroups();
-    // console.log('Grupos encontrados:', grupos.map(g => `"${g.name}"`));
+    // 🔹 Ahora usamos listChats en lugar de getAllGroups
+    const chats = await cliente.listChats();
+    const grupos = chats.filter(chat => chat.isGroup);
 
     const grupoEncontrado = grupos.find(g => g.name && normalize(g.name).includes(normalize(nombreGrupo)));
 
@@ -158,7 +160,7 @@ export class WhatsappService {
       return { exito: false, mensaje: 'Grupo no encontrado' };
     }
 
-    return { exito: true, grupo: { id: grupoEncontrado.id, nombre: grupoEncontrado.name } };
+    return { exito: true, grupo: { id: grupoEncontrado.id._serialized, nombre: grupoEncontrado.name } };
   }
 
   /** 🔹 Enviar mensaje a grupo */
@@ -171,6 +173,7 @@ export class WhatsappService {
     }
 
     await cliente.sendText(dto.idGrupo, dto.mensaje);
+
     return { exito: true, mensaje: `Mensaje enviado al grupo ${dto.idGrupo}` };
   }
 
