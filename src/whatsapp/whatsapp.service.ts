@@ -195,16 +195,12 @@ export class WhatsappService {
       ? administradores[0]
       : `${administradores[0]}@c.us`;
 
-    await Promise.all(
+    // Promover participantes (excepto el creador)
+    await Promise.allSettled(
       Object.values(admins.participants)
         .filter(p => p.wid !== creadorWid)
-        .map(async (p) => {
-          try {
-            await this.promoverParticipante({ idGrupo, participantId: p.wid });
-          } catch (error) {
-            this.logger.warn(`No se pudo promover a ${p.wid}: ${error}`);
-          }
-        }));
+        .map(p => this.promoverParticipante({ idGrupo, participantId: p.wid }))
+    );
 
     if (dto.descripcion) {
       try {
@@ -218,25 +214,29 @@ export class WhatsappService {
     const inviteLink = await cliente.getGroupInviteLink(idGrupo);
     const noAgregados: string[] = [];
 
-    for (const participante of participantes) {
-      try {
-        await this.agregarParticipantes({ idGrupo, participantes: [participante] });
-      } catch (error) {
-        noAgregados.push(participante);
-        try {
-          await cliente.sendText(participante, `No se pudo agregar al grupo. Únete usando este enlace: ${inviteLink}`);
-        } catch (error) {
-          this.logger.warn(`No se pudo enviar mensaje a ${participante}: ${error}`);
-        }
+    // Agregar participantes en paralelo
+    const resultados = await Promise.allSettled(
+      participantes.map(p =>
+        this.agregarParticipantes({ idGrupo, participantes: [p] })
+      )
+    );
+
+    resultados.forEach((res, i) => {
+      if (res.status === 'rejected') {
+        noAgregados.push(participantes[i]);
+        cliente.sendText(participantes[i], `No se pudo agregar al grupo. Únete usando este enlace: ${inviteLink}`)
+          .catch(err => this.logger.warn(`No se pudo enviar enlace a ${participantes[i]}: ${err}`));
       }
-    }
+    });
+
 
     if (dto.salir) {
       await cliente.leaveGroup(idGrupo);
     }
     return {
       exito: true,
-      mensaje: `Grupo "${dto.nombreGrupo}" creado con éxito`
+      mensaje: `Grupo "${dto.nombreGrupo}" creado con éxito`,
+      inviteLink
     };
   }
 
