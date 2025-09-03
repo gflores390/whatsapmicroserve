@@ -3,6 +3,7 @@ import { WhatsappService } from './whatsapp.service';
 import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
 import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
 import { EnviarArchivoDto } from './dto/send-file.dto';
+import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
 
 @Controller('whatsapp')
 export class WhatsappController {
@@ -149,4 +150,33 @@ export class WhatsappController {
       });
     }
   }
+
+  /** 🔹 Escuchar mensajes en tiempo real de un grupo */
+  @Post('escuchar-mensajes')
+  async escucharMensajes(@Body() dto: EscucharMensajesDto, @Res() res) {
+    try {
+      const result = await this.whatsappService.escucharMensajes(dto);
+      return res.status(HttpStatus.OK).json(result);
+    } catch (error) {
+      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: 'error',
+        message: error.message || 'Error al escuchar mensajes.',
+      });
+    }
+  }
+
+  @Post('reporte-grupo')
+  async reporteGrupo(@Body() dto: ObtenerReporteDto, @Res() res) {
+    try {
+      const reporte = await this.whatsappService.generarReporteGrupo(dto);
+      return res.status(HttpStatus.OK).json({ exito: true, reporte });
+    } catch (error) {
+      return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: 'error',
+        message: error.message || 'Error generando reporte',
+      });
+    }
+  }
+
+
 }

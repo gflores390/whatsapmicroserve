@@ -5,6 +5,7 @@ import * as path from 'path';
 import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
 import { EnviarArchivoDto } from './dto/send-file.dto';
 import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
+import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
 
 @Injectable()
 export class WhatsappService {
@@ -297,4 +298,111 @@ export class WhatsappService {
     }
   }
 
+
+  // todo: muestra todos las respuestas jejejej no esta bien validado pero sirve
+  /** 🔹 Escuchar mensajes entrantes en tiempo real */
+  async escucharMensajes(dto: EscucharMensajesDto) {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) {
+      cliente = await this.iniciarSesion(sesion);
+    }
+    // Listener en tiempo real
+    cliente.onMessage(async (message) => {
+      try {
+        const remitente = message.sender;
+        const id = remitente.id;
+        const nombre = remitente.pushname || remitente.shortName || 'Sin nombre';
+        const numero = id.replace('@c.us', '');
+        const grupo = message.chatId;
+        const mensaje = message.body;
+        const tipo = message.isGroupMsg ? 'GRUPO' : 'CHAT';
+
+        if (dto.contactos && message.isGroupMsg) return;
+        if (dto.grupos && !message.isGroupMsg) return;
+        this.logger.log(`[${tipo}: ${grupo}] ${nombre} (${numero}) → ${mensaje}`);
+      } catch (error) {
+        this.logger.error(`Error procesando mensaje: ${error}`);
+      }
+    });
+
+    return {
+      exito: true,
+      mensaje: `Escuchando mensajes en tiempo real para la sesión ${sesion}`
+    };
+  }
+
+
+  // todo: por ver aun falta optimizarlo con typeScrip
+  async generarReporteGrupo(dto: ObtenerReporteDto) {
+    const sesion = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+
+    if (!cliente) cliente = await this.iniciarSesion(sesion);
+
+    const grupoId = dto.grupoId;
+    if (!grupoId) throw new Error('Debe enviar el id del grupo');
+
+    const fecha = dto.fecha ? new Date(dto.fecha) : new Date();
+    const horaHasta = dto.horaHasta ? dto.horaHasta.split(':') : null;
+
+    // Inicio y fin del día
+    const inicioDia = new Date(fecha);
+    inicioDia.setHours(0, 0, 0, 0);
+
+    const finDia = new Date(fecha);
+    if (horaHasta) {
+      finDia.setHours(Number(horaHasta[0]), Number(horaHasta[1]), 59, 999);
+    } else {
+      finDia.setHours(23, 59, 59, 999);
+    }
+
+    // Traer todos los mensajes del grupo
+    const mensajes = await cliente.getMessages(grupoId);
+
+    // Filtrar mensajes por fecha y hora
+    const mensajesFiltrados = mensajes.filter(m => {
+      const timestamp = new Date(m.t * 1000);
+      return timestamp >= inicioDia && timestamp <= finDia;
+    });
+
+    // Agrupar mensajes por remitente
+    const reporte: Record<string, any> = {};
+    mensajesFiltrados.forEach(m => {
+      const sender: any = m.sender; // evitar problemas de TS
+      let id: string;
+      let numero: string;
+
+      // Detectar id correctamente
+      if (typeof sender.id === 'string') {
+        id = sender.id;
+      } else if (sender.id?._serialized) {
+        id = sender.id._serialized;
+      } else {
+        id = 'desconocido';
+      }
+
+      numero = id.includes('@c.us') ? id.replace('@c.us', '') : id;
+      const nombre = sender.pushname || sender.shortName || 'Sin nombre';
+
+      if (!reporte[id]) {
+        reporte[id] = { nombre, numero, mensajes: [] };
+      }
+
+      // Capturar body o caption
+      const contenido = m.type === 'chat' ? m.body : m.caption || '';
+
+      reporte[id].mensajes.push({
+        mensaje: contenido,
+        tipo: m.type, // chat, image, document, video, etc.
+        hora: new Date(m.t * 1000).toISOString(),
+      });
+    });
+
+    // Devolver como array para JSON
+    return Object.values(reporte);
+  }
+
 }
+
