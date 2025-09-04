@@ -6,17 +6,18 @@ services:
       dockerfile: Dockerfile
     image: nestjs-whats:28082025
     ports:
-      - "3000:3000"
+      - "3010:3000"
     volumes:
       - .:/app
     # user: "${UID}:${GID}" 
     networks:
-      - db_network
-      - web_network
-    
+      db_network:
+        ipv4_address: 172.19.0.2
+      web_network:
+        ipv4_address: 172.19.1.2
 networks:
-  db_network:
+  db_network:    
     external: true
-  web_network:
+  web_network:    
     external: true
 
