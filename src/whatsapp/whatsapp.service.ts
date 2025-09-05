@@ -240,7 +240,8 @@ export class WhatsappService {
     return {
       exito: true,
       mensaje: `Grupo "${dto.nombreGrupo}" creado con éxito`,
-      inviteLink
+      enlace: inviteLink,
+      grupo: idGrupo,
     };
   }
 
