@@ -46,7 +46,14 @@ export class WhatsappService {
         }
       },
       statusFind: (estado, sesion) => {
-        this.logger.log(`Sesión ${sesion} estado: ${estado}`);
+        if (this.sesiones.size === 0) {
+          this.logger.log('No hay sesiones activas.');
+          return;
+        }
+        this.logger.log('Sesiones activas:');
+        this.sesiones.forEach((_, sesion) => {
+          this.logger.log(`- Sesión: ${sesion}, Estado: ${estado}`);
+        });
       },
       folderNameToken: this.rutaTokens,
       headless: true,
@@ -97,13 +104,8 @@ export class WhatsappService {
 
   /** 🔹 Enviar mensaje de texto */
   async enviarMensaje(dto: EnviarMensajeDto) {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
 
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
-
+    let cliente = await this.sessionActiva(dto.sesion);
     const codigo = dto.codigoPais || 591;
     const destino = this.normalizarNumero(dto.numeroDestino, codigo);
 
@@ -114,12 +116,7 @@ export class WhatsappService {
   //  todo: no probado
   /** 🔹 Enviar archivo */
   async enviarArchivo(dto: EnviarArchivoDto) {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
+    let cliente = await this.sessionActiva(dto.sesion);
 
     const destino = this.normalizarNumero(dto.numeroDestino);
     await cliente.sendFile(destino, dto.urlArchivo, 'archivo', dto.descripcion || '');
@@ -128,12 +125,7 @@ export class WhatsappService {
 
   /** 🔹 Buscar grupo por nombre con normalización seguro */
   async buscarGrupoPorNombre(nombreSesion: string | undefined, nombreGrupo: string) {
-    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
+    let cliente = await this.sessionActiva(nombreSesion);
 
     // Esperamos un momento para asegurar que la lista de grupos se actualizó
     await new Promise(res => setTimeout(res, 1500));
@@ -166,13 +158,7 @@ export class WhatsappService {
 
   /** 🔹 Enviar mensaje a grupo */
   async enviarMensajeAGrupo(dto: EnviarMensajeGrupoDto) {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
-
+    let cliente = await this.sessionActiva(dto.sesion);
     await cliente.sendText(dto.idGrupo, dto.mensaje);
 
     return { exito: true, mensaje: `Mensaje enviado al grupo ${dto.idGrupo}` };
@@ -181,28 +167,16 @@ export class WhatsappService {
 
   /** 🔹 Crear grupo */
   async crearGrupo(dto: CrearGrupoDto) {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
 
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
-
+    let cliente = await this.sessionActiva(dto.sesion);
     const codigo = dto.codigoPais || 591;
     const participantes = dto.participantes.map(num => this.normalizarNumero(num, codigo));
     const administradores = dto.administradores.map(num => this.normalizarNumero(num, codigo));
 
     const admins = await cliente.createGroup(dto.nombreGrupo, administradores);
     const idGrupo = admins.gid._serialized;
-
-    const creadorWid = administradores[0].includes('@c.us')
-      ? administradores[0]
-      : `${administradores[0]}@c.us`;
-
-    // Promover participantes (excepto el creador)
     await Promise.allSettled(
       Object.values(admins.participants)
-        .filter(p => p.wid !== creadorWid)
         .map(p => this.promoverParticipante({ idGrupo, participantId: p.wid }))
     );
 
@@ -213,27 +187,12 @@ export class WhatsappService {
         this.logger.warn(`No se pudo establecer la descripción del grupo: ${error}`);
       }
     }
-
-    // 🔹 Generar link de invitación (una sola vez)
     const inviteLink = await cliente.getGroupInviteLink(idGrupo);
-    const noAgregados: string[] = [];
-
-    // Agregar participantes en paralelo
-    const resultados = await Promise.allSettled(
+    await Promise.allSettled(
       participantes.map(p =>
-        this.agregarParticipantes({ idGrupo, participantes: [p] })
+        this.agregarParticipantes({ sesion: dto.sesion, idGrupo, participantes: [p], nombreGrupo: dto.nombreGrupo, enlaceGrupo: inviteLink })
       )
     );
-
-    resultados.forEach((res, i) => {
-      if (res.status === 'rejected') {
-        noAgregados.push(participantes[i]);
-        cliente.sendText(participantes[i], `No se pudo agregar al grupo. Únete usando este enlace: ${inviteLink}`)
-          .catch(err => this.logger.warn(`No se pudo enviar enlace a ${participantes[i]}: ${err}`));
-      }
-    });
-
-
     if (dto.salir) {
       await cliente.leaveGroup(idGrupo);
     }
@@ -247,22 +206,22 @@ export class WhatsappService {
 
   /** 🔹 Agregar participantes a un grupo existente */
   async agregarParticipantes(dto: AgregarParticipantesDto) {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
-
+    let cliente = await this.sessionActiva(dto.sesion);
     const codigo = dto.codigoPais || 591;
     const numerosNormalizados = dto.participantes.map(num => this.normalizarNumero(num, codigo));
-
+    // let errores = 0;
     for (const numero of numerosNormalizados) {
-      try {
-        await cliente.addParticipant(dto.idGrupo, numero);
-      } catch (error) {
-        this.logger.warn(`No se pudo agregar ${numero} al grupo ${dto.idGrupo}: ${error}`);
+      const alv = await cliente.addParticipant(dto.idGrupo, numero);
+      for (const [_, data] of Object.entries(alv)) {
+        const { code } = data;
+        if (code !== 200)
+          await this.enviarMensaje({
+            sesion: dto.sesion,
+            numeroDestino: numero,
+            mensaje: `No se pudo agregar al grupo ${dto.nombreGrupo}. Únete usando este enlace: ${dto.enlaceGrupo || 'enlace no proporcionado'}`,
+          });
       }
+
     }
 
     return { exito: true, mensaje: `Participantes agregados al grupo ${dto.idGrupo}` };
@@ -279,13 +238,7 @@ export class WhatsappService {
   // todo solo funciona con -> 198114057126134@lid
   /** 🔹 Promover participante a administrador */
   async promoverParticipante(dto: PromoteParticipantDto) {
-    const sesion: string = process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
-
+    let cliente = await this.sessionActiva(dto.sesion);
     try {
       const resultado = await cliente.promoteParticipant(dto.idGrupo, dto.participantId);
       if (resultado) {
@@ -303,12 +256,7 @@ export class WhatsappService {
   // todo: muestra todos las respuestas jejejej no esta bien validado pero sirve
   /** 🔹 Escuchar mensajes entrantes en tiempo real */
   async escucharMensajes(dto: EscucharMensajesDto) {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) {
-      cliente = await this.iniciarSesion(sesion);
-    }
+    let cliente = await this.sessionActiva(dto.sesion);
     // Listener en tiempo real
     cliente.onMessage(async (message) => {
       try {
@@ -330,17 +278,14 @@ export class WhatsappService {
 
     return {
       exito: true,
-      mensaje: `Escuchando mensajes en tiempo real para la sesión ${sesion}`
+      mensaje: `Escuchando mensajes en tiempo real para la sesión ${dto.sesion}`
     };
   }
 
 
   // todo: por ver aun falta optimizarlo con typeScrip
   async generarReporteGrupo(dto: ObtenerReporteDto) {
-    const sesion = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) cliente = await this.iniciarSesion(sesion);
+    let cliente = await this.sessionActiva(dto.sesion);
 
     const grupoId = dto.grupoId;
     if (!grupoId) throw new Error('Debe enviar el id del grupo');
@@ -403,6 +348,13 @@ export class WhatsappService {
 
     // Devolver como array para JSON
     return Object.values(reporte);
+  }
+
+  async sessionActiva(session: string | undefined): Promise<Whatsapp> {
+    const sesion = session || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+    if (!cliente) cliente = await this.iniciarSesion(sesion);
+    return cliente;
   }
 
 }

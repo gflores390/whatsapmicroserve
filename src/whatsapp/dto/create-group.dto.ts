@@ -44,12 +44,24 @@ export class AgregarParticipantesDto {
     participantes: string[]; // números a agregar
 
     @IsOptional()
+    @IsString()
+    nombreGrupo?: string;
+
+    @IsOptional()
+    @IsString()
+    enlaceGrupo?: string;
+
+    @IsOptional()
     @IsNumber()
     codigoPais?: number; // por defecto 591
 }
 
 
 export class PromoteParticipantDto {
+    @IsOptional()
+    @IsString()
+    sesion?: string;
+
     @IsString()
     @IsNotEmpty()
     idGrupo: string;
