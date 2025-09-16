@@ -6,6 +6,7 @@ import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto'
 import { EnviarArchivoDto } from './dto/send-file.dto';
 import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
 import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
+import { CrearComunidadDto, DesactivaComunidadDto } from './dto/create-community';
 
 @Injectable()
 export class WhatsappService {
@@ -111,6 +112,13 @@ export class WhatsappService {
 
     await cliente.sendText(destino, dto.mensaje);
     return { exito: true, mensaje: `Mensaje enviado a ${dto.numeroDestino}` };
+  }
+
+  async sessionActiva(session: string | undefined): Promise<Whatsapp> {
+    const sesion = session || process.env.WP_SESSION_NAME || 'sesion-default';
+    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+    if (!cliente) cliente = await this.iniciarSesion(sesion);
+    return cliente;
   }
 
   //  todo: no probado
@@ -350,11 +358,24 @@ export class WhatsappService {
     return Object.values(reporte);
   }
 
-  async sessionActiva(session: string | undefined): Promise<Whatsapp> {
-    const sesion = session || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-    if (!cliente) cliente = await this.iniciarSesion(sesion);
-    return cliente;
+  async crearComunidad(dto: CrearComunidadDto) {
+    let cliente = await this.sessionActiva(dto.sesion);
+    const resultado = await cliente.createCommunity(dto.nombreComunidad, dto.descripcion, dto.groupsIds);
+    if (resultado) {
+      return {
+        exito: true,
+        mensaje: `Comunidad "${dto.nombreComunidad}" creada con éxito`,
+        comunidad: resultado
+      };
+    } else {
+      return { exito: false, mensaje: 'No se pudo crear la comunidad' };
+    }
+  }
+
+  async desactivaComunidad(dto: DesactivaComunidadDto) {
+    let cliente = await this.sessionActiva(dto.sesion);
+    await cliente.deactivateCommunity(dto.communityId);
+    return { exito: true, mensaje: `Comunidad ${dto.communityId} desactivada` };
   }
 
 }

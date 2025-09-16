@@ -18,3 +18,13 @@ export class CrearComunidadDto {
     groupsIds: string[];
 
 }
+
+export class DesactivaComunidadDto {
+    @IsOptional()
+    @IsString({ message: 'La sesión debe ser un texto válido.' })
+    sesion?: string;
+
+    @IsNotEmpty({ message: 'El ID de la comunidad es obligatorio.' })
+    @IsString({ message: 'El ID de la comunidad debe ser texto válido.' })
+    communityId: string;
+}

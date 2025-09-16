@@ -4,6 +4,7 @@ import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto'
 import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
 import { EnviarArchivoDto } from './dto/send-file.dto';
 import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
+import { CrearComunidadDto, DesactivaComunidadDto } from './dto/create-community';
 
 @Controller('whatsapp')
 export class WhatsappController {
@@ -89,6 +90,32 @@ export class WhatsappController {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
         status: 'error',
         message: error.message || 'Error al crear grupo.',
+      });
+    }
+  }
+
+  @Post('crear-comunidad')
+  async crearComunidad(@Body() dto: CrearComunidadDto, @Res() res) {
+    try {
+      const comunidad = await this.whatsappService.crearComunidad(dto);
+      return res.status(HttpStatus.OK).json(comunidad);
+    } catch (error) {
+      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: 'error',
+        message: error.message || 'Error al crear comunidad.',
+      });
+    }
+  }
+
+  @Post('desactivar-comunidad')
+  async desactivarComunidad(@Body() dto: DesactivaComunidadDto, @Res() res) {
+    try {
+      const comunidad = await this.whatsappService.desactivaComunidad(dto);
+      return res.status(HttpStatus.OK).json(comunidad);
+    } catch (error) {
+      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: 'error',
+        message: error.message || 'Error al desactivar comunidad.',
       });
     }
   }
