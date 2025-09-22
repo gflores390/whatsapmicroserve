@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { create, Whatsapp } from '@wppconnect-team/wppconnect';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -7,6 +7,8 @@ import { EnviarArchivoDto } from './dto/send-file.dto';
 import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
 import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
 import { CrearComunidadDto, DesactivaComunidadDto } from './dto/create-community';
+import { SessionDto } from './dto/session.dto';
+import { ResponseStatus } from 'src/common/response';
 
 @Injectable()
 export class WhatsappService {
@@ -18,18 +20,19 @@ export class WhatsappService {
     this.restaurarSesiones();
   }
 
-  /** 🔹 Restaurar sesiones guardadas al iniciar servidor */
+  /** Restaurar sesiones guardadas al iniciar servidor */
   private async restaurarSesiones() {
     if (!fs.existsSync(this.rutaTokens)) fs.mkdirSync(this.rutaTokens, { recursive: true });
     const carpetas = fs.readdirSync(this.rutaTokens);
     for (const carpeta of carpetas) {
-      await this.iniciarSesion(carpeta);
+      await this.iniciarSesion({ sesion: carpeta, mostrarQr: false });
     }
   }
 
-  /** 🔹 Iniciar sesión */
-  async iniciarSesion(nombreSesion?: string, mostrarQr = false): Promise<Whatsapp> {
-    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
+  /**  Iniciar sesión */
+  async iniciarSesion(dto: SessionDto): Promise<Whatsapp> {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    const mostrarQr: boolean = dto.mostrarQr || false;
 
     if (this.sesiones.has(sesion)) {
       const cliente = this.sesiones.get(sesion) as Whatsapp;
@@ -69,9 +72,9 @@ export class WhatsappService {
         ],
       },
     });
-
     this.sesiones.set(sesion, cliente);
     return cliente;
+
   }
 
   /** 🔹 Cerrar sesión y eliminar token */
@@ -82,53 +85,53 @@ export class WhatsappService {
     if (cliente) {
       await cliente.close();
       this.sesiones.delete(sesion);
-
       const carpetaSesion = path.join(this.rutaTokens, sesion);
       if (fs.existsSync(carpetaSesion)) fs.rmSync(carpetaSesion, { recursive: true, force: true });
-
       this.logger.log(`Sesión ${sesion} cerrada y eliminada`);
-      return { exito: true, mensaje: `Sesión ${sesion} cerrada y eliminada` };
     }
-
-    return { exito: false, mensaje: 'Sesión no encontrada' };
   }
 
-  /** 🔹 Verificar estado de sesión */
-  async verificarSesion(nombreSesion?: string) {
-    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    const cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (!cliente) return { conectado: false };
-
-    return { conectado: await cliente.isConnected() };
+  /** Servicio para verificar estado de sesión */
+  async verificarSesion(sessionDto: SessionDto): Promise<boolean> {
+    const sesion = sessionDto.sesion || 'sesion-undefined';
+    const cliente = this.sesiones.get(sesion);
+    if (!cliente) return false;
+    try {
+      const res = await cliente.isConnected();
+      return res;
+    } catch (err) {
+      return false;
+    }
   }
 
   /** 🔹 Enviar mensaje de texto */
   async enviarMensaje(dto: EnviarMensajeDto) {
-
     let cliente = await this.sessionActiva(dto.sesion);
     const codigo = dto.codigoPais || 591;
     const destino = this.normalizarNumero(dto.numeroDestino, codigo);
-
     await cliente.sendText(destino, dto.mensaje);
-    return { exito: true, mensaje: `Mensaje enviado a ${dto.numeroDestino}` };
   }
 
   async sessionActiva(session: string | undefined): Promise<Whatsapp> {
-    const sesion = session || process.env.WP_SESSION_NAME || 'sesion-default';
-    let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-    if (!cliente) cliente = await this.iniciarSesion(sesion);
-    return cliente;
+    try {
+      const sesion = session || process.env.WP_SESSION_NAME || 'sesion-default';
+      let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
+      if (!cliente) cliente = await this.iniciarSesion({ sesion: sesion, mostrarQr: false });
+      return cliente;
+    } catch (error) {
+      throw new BadRequestException({
+        message: `Error verificando sesión: ${error}`,
+        statusCode: HttpStatus.BAD_REQUEST
+      });
+    }
   }
 
   //  todo: no probado
   /** 🔹 Enviar archivo */
   async enviarArchivo(dto: EnviarArchivoDto) {
     let cliente = await this.sessionActiva(dto.sesion);
-
     const destino = this.normalizarNumero(dto.numeroDestino);
     await cliente.sendFile(destino, dto.urlArchivo, 'archivo', dto.descripcion || '');
-    return { exito: true, mensaje: `Archivo enviado a ${destino}` };
   }
 
   /** 🔹 Buscar grupo por nombre con normalización seguro */
@@ -158,25 +161,26 @@ export class WhatsappService {
     const grupoEncontrado = grupos.find(g => g.name && normalize(g.name).includes(normalize(nombreGrupo)));
 
     if (!grupoEncontrado) {
-      return { exito: false, mensaje: 'Grupo no encontrado' };
+      throw new BadRequestException({ exito: false, mensaje: 'Grupo no encontrado' });
     }
 
-    return { exito: true, grupo: { id: grupoEncontrado.id._serialized, nombre: grupoEncontrado.name } };
+    return {
+      estado: HttpStatus.OK,
+      mensaje: { id: grupoEncontrado.id._serialized, nombre: grupoEncontrado.name }
+    };
   }
 
   /** 🔹 Enviar mensaje a grupo */
   async enviarMensajeAGrupo(dto: EnviarMensajeGrupoDto) {
     let cliente = await this.sessionActiva(dto.sesion);
     await cliente.sendText(dto.idGrupo, dto.mensaje);
-
-    return { exito: true, mensaje: `Mensaje enviado al grupo ${dto.idGrupo}` };
   }
 
 
   /** 🔹 Crear grupo */
   async crearGrupo(dto: CrearGrupoDto) {
-
     let cliente = await this.sessionActiva(dto.sesion);
+    console.log('session: ', cliente.session);
     const codigo = dto.codigoPais || 591;
     const participantes = dto.participantes.map(num => this.normalizarNumero(num, codigo));
     const administradores = dto.administradores.map(num => this.normalizarNumero(num, codigo));
@@ -204,12 +208,7 @@ export class WhatsappService {
     if (dto.salir) {
       await cliente.leaveGroup(idGrupo);
     }
-    return {
-      exito: true,
-      mensaje: `Grupo "${dto.nombreGrupo}" creado con éxito`,
-      enlace: inviteLink,
-      grupo: idGrupo,
-    };
+    return { inviteLink, idGrupo };
   }
 
   /** 🔹 Agregar participantes a un grupo existente */
@@ -229,10 +228,7 @@ export class WhatsappService {
             mensaje: `No se pudo agregar al grupo ${dto.nombreGrupo}. Únete usando este enlace: ${dto.enlaceGrupo || 'enlace no proporcionado'}`,
           });
       }
-
     }
-
-    return { exito: true, mensaje: `Participantes agregados al grupo ${dto.idGrupo}` };
   }
 
   /** 🔹 Normalizar número a formato WhatsApp */
@@ -247,19 +243,8 @@ export class WhatsappService {
   /** 🔹 Promover participante a administrador */
   async promoverParticipante(dto: PromoteParticipantDto) {
     let cliente = await this.sessionActiva(dto.sesion);
-    try {
-      const resultado = await cliente.promoteParticipant(dto.idGrupo, dto.participantId);
-      if (resultado) {
-        return { exito: true, mensaje: `Participante ${dto.participantId} promovido a administrador en el grupo ${dto.idGrupo}` };
-      } else {
-        return { exito: false, mensaje: 'No se pudo promover al participante' };
-      }
-    } catch (error) {
-      this.logger.error(`Error promoviendo participante: ${error}`);
-      return { exito: false, mensaje: `Error: ${error}` };
-    }
+    await cliente.promoteParticipant(dto.idGrupo, dto.participantId);
   }
-
 
   // todo: muestra todos las respuestas jejejej no esta bien validado pero sirve
   /** 🔹 Escuchar mensajes entrantes en tiempo real */
@@ -283,11 +268,6 @@ export class WhatsappService {
         this.logger.error(`Error procesando mensaje: ${error}`);
       }
     });
-
-    return {
-      exito: true,
-      mensaje: `Escuchando mensajes en tiempo real para la sesión ${dto.sesion}`
-    };
   }
 
 
@@ -361,21 +341,20 @@ export class WhatsappService {
   async crearComunidad(dto: CrearComunidadDto) {
     let cliente = await this.sessionActiva(dto.sesion);
     const resultado = await cliente.createCommunity(dto.nombreComunidad, dto.descripcion, dto.groupsIds);
-    if (resultado) {
+    if (!resultado) {
       return {
-        exito: true,
-        mensaje: `Comunidad "${dto.nombreComunidad}" creada con éxito`,
-        comunidad: resultado
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'No se pudo crear la comunidad.',
+        error: resultado
       };
-    } else {
-      return { exito: false, mensaje: 'No se pudo crear la comunidad' };
     }
+    // return {resultado. };
   }
 
   async desactivaComunidad(dto: DesactivaComunidadDto) {
     let cliente = await this.sessionActiva(dto.sesion);
     await cliente.deactivateCommunity(dto.communityId);
-    return { exito: true, mensaje: `Comunidad ${dto.communityId} desactivada` };
   }
 
 }

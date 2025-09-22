@@ -5,24 +5,29 @@ import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from '.
 import { EnviarArchivoDto } from './dto/send-file.dto';
 import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
 import { CrearComunidadDto, DesactivaComunidadDto } from './dto/create-community';
+import { ResponseStatus } from 'src/common/response';
+import { SessionDto } from './dto/session.dto';
 
 @Controller('whatsapp')
 export class WhatsappController {
   constructor(private readonly whatsappService: WhatsappService) { }
 
   @Post('iniciar-sesion')
-  async iniciarSesion(@Res() res, @Body('sesion') sesion?: string) {
+  async iniciarSesion(@Res() res, @Body() sessionDto: SessionDto) {
     try {
-      const sesionReal = sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-      await this.whatsappService.iniciarSesion(sesionReal, true);
+      const sesionReal = sessionDto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+      await this.whatsappService.iniciarSesion(sessionDto);
       return res.status(HttpStatus.OK).json({
-        status: 'success',
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
         message: `Sesión ${sesionReal} iniciada`,
       });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al iniciar sesión.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -31,39 +36,58 @@ export class WhatsappController {
   async cerrarSesion(@Res() res, @Body('sesion') sesion?: string) {
     try {
       const sesionReal = sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-      const cerrar = await this.whatsappService.cerrarSesion(sesionReal);
-      return res.status(HttpStatus.OK).json(cerrar);
+      await this.whatsappService.cerrarSesion(sesionReal);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Sesión ${sesionReal} cerrada`,
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al cerrar sesión.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
 
-  @Get('verificar-sesion')
-  async verificarSesion(@Res() res, @Query('sesion') sesion?: string) {
+  @Post('verificar-sesion')
+  async verificarSesion(@Res() res, @Body() sessionDto: SessionDto) {
     try {
-      const sesionReal = sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-      const check = await this.whatsappService.verificarSesion(sesionReal);
-      return res.status(HttpStatus.OK).json(check);
+      const sesion = sessionDto?.sesion || 'sesion-undefined';
+      const check = await this.whatsappService.verificarSesion({ sesion, mostrarQr: false });
+      return res.status(HttpStatus.OK).json({
+        status: check ? ResponseStatus.Success : ResponseStatus.Error,
+        statusCode: check ? HttpStatus.OK : HttpStatus.NOT_FOUND,
+        message: `Sesión ${sesion} ${check ? 'verificada' : 'no encontrada'}`,
+      });
     } catch (error) {
-      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al verificar sesión.',
+      return res.status(error?.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error?.message || 'Error interno',
+        error
       });
     }
   }
+
 
   @Post('enviar-mensaje')
   async enviarMensaje(@Body() dto: EnviarMensajeDto, @Res() res) {
     try {
-      const send = await this.whatsappService.enviarMensaje(dto);
-      return res.status(HttpStatus.OK).json(send);
+      await this.whatsappService.enviarMensaje(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Mensaje enviado a ${dto.numeroDestino}`,
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al verificar sesión.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error.messageFormat
       });
     }
   }
@@ -71,12 +95,18 @@ export class WhatsappController {
   @Post('enviar-archivo')
   async enviarArchivo(@Body() dto: EnviarArchivoDto, @Res() res) {
     try {
-      const send = await this.whatsappService.enviarArchivo(dto);
-      return res.status(HttpStatus.OK).json(send);
+      await this.whatsappService.enviarArchivo(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.CREATED,
+        message: `Archivo enviado a ${dto.numeroDestino}`
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al enviar archivo.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -85,11 +115,22 @@ export class WhatsappController {
   async crearGrupo(@Body() dto: CrearGrupoDto, @Res() res) {
     try {
       const grupo = await this.whatsappService.crearGrupo(dto);
-      return res.status(HttpStatus.OK).json(grupo);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.CREATED,
+        message: `Grupo ${dto.nombreGrupo} creado exitosamente`,
+        data: {
+          nombre: dto.nombreGrupo,
+          enlace: grupo.inviteLink,
+          grupo: grupo.idGrupo,
+        }
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al crear grupo.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -97,12 +138,21 @@ export class WhatsappController {
   @Post('crear-comunidad')
   async crearComunidad(@Body() dto: CrearComunidadDto, @Res() res) {
     try {
-      const comunidad = await this.whatsappService.crearComunidad(dto);
-      return res.status(HttpStatus.OK).json(comunidad);
+      await this.whatsappService.crearComunidad(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.CREATED,
+        message: `Comunidad ${dto.nombreComunidad} creada exitosamente`,
+        data: {
+          nombre: dto.nombreComunidad,
+        }
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al crear comunidad.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -110,12 +160,18 @@ export class WhatsappController {
   @Post('desactivar-comunidad')
   async desactivarComunidad(@Body() dto: DesactivaComunidadDto, @Res() res) {
     try {
-      const comunidad = await this.whatsappService.desactivaComunidad(dto);
-      return res.status(HttpStatus.OK).json(comunidad);
+      await this.whatsappService.desactivaComunidad(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Comunidad desactivada exitosamente`,
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al desactivar comunidad.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -123,12 +179,18 @@ export class WhatsappController {
   @Post('agregar-participantes')
   async agregarParticipantes(@Body() dto: AgregarParticipantesDto, @Res() res) {
     try {
-      const result = await this.whatsappService.agregarParticipantes(dto);
-      return res.status(HttpStatus.OK).json(result);
+      await this.whatsappService.agregarParticipantes(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Participantes agregados exitosamente`,
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al agregar participantes.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -142,8 +204,10 @@ export class WhatsappController {
       return res.status(HttpStatus.OK).json(grupo);
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al buscar grupo.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -154,12 +218,18 @@ export class WhatsappController {
       if (!dto.idGrupo || !dto.mensaje) {
         return { exito: false, mensaje: 'El id del grupo y el mensaje son obligatorios' };
       }
-      const send = await this.whatsappService.enviarMensajeAGrupo(dto);
-      return res.status(HttpStatus.OK).json(send);
+      await this.whatsappService.enviarMensajeAGrupo(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Mensaje enviado al grupo ${dto.idGrupo}`
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al buscar grupo.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -169,11 +239,17 @@ export class WhatsappController {
   async promoverParticipante(@Body() dto: PromoteParticipantDto, @Res() res) {
     try {
       const result = await this.whatsappService.promoverParticipante(dto);
-      return res.status(HttpStatus.OK).json(result);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Participante ${dto.participantId} promovido a administrador en el grupo ${dto.idGrupo}`
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al promover participante.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -182,12 +258,18 @@ export class WhatsappController {
   @Post('escuchar-mensajes')
   async escucharMensajes(@Body() dto: EscucharMensajesDto, @Res() res) {
     try {
-      const result = await this.whatsappService.escucharMensajes(dto);
-      return res.status(HttpStatus.OK).json(result);
+      await this.whatsappService.escucharMensajes(dto);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Escuchando mensajes en tiempo real del grupo ${dto.grupos}`
+      });
     } catch (error) {
       return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error al escuchar mensajes.',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
@@ -196,11 +278,18 @@ export class WhatsappController {
   async reporteGrupo(@Body() dto: ObtenerReporteDto, @Res() res) {
     try {
       const reporte = await this.whatsappService.generarReporteGrupo(dto);
-      return res.status(HttpStatus.OK).json({ exito: true, reporte });
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Reporte generado exitosamente`,
+        data: reporte
+      });
     } catch (error) {
       return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: 'error',
-        message: error.message || 'Error generando reporte',
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
       });
     }
   }
