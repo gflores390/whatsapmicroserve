@@ -35,6 +35,27 @@ export class WhatsappController {
     }
   }
 
+  @Post('iniciar-sesion-qr')
+  @ApiResponse({
+    status: 200,
+    description: 'QR generado para la sesión y mantenida activa'
+  })
+  async generarQrMultiple(@Res() res, @Body() sessionDto: SessionDto) {
+    try {
+      const sesionReal = sessionDto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+      const result = await this.whatsappService.generarQrBase64Multiples(sessionDto);
+
+      return res.status(HttpStatus.OK).json(result);
+    } catch (error) {
+      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message || 'Error generando QR',
+        error,
+      });
+    }
+  }
+
   @Post('cerrar-sesion')
   async cerrarSesion(@Res() res, @Body('sesion') sesion?: string) {
     try {
@@ -56,6 +77,10 @@ export class WhatsappController {
   }
 
   @Post('verificar-sesion')
+  @ApiResponse({
+    status: 200,
+    description: 'Verifica si la sesión de WhatsApp está activa'
+  })
   async verificarSesion(@Res() res, @Body() sessionDto: SessionDto) {
     try {
       const sesion = sessionDto?.sesion || 'sesion-undefined';
@@ -77,6 +102,10 @@ export class WhatsappController {
 
 
   @Post('enviar-mensaje')
+  @ApiResponse({
+    status: 200,
+    description: 'Mensaje enviado exitosamente'
+  })
   async enviarMensaje(@Body() dto: EnviarMensajeDto, @Res() res) {
     try {
       await this.whatsappService.enviarMensaje(dto);
@@ -216,6 +245,10 @@ export class WhatsappController {
   }
 
   @Post('enviar-mensaje-grupo')
+  @ApiResponse({
+    status: 200,
+    description: 'Mensaje enviado exitosamente al grupo'
+  })
   async enviarMensajeAGrupo(@Body() dto: EnviarMensajeGrupoDto, @Res() res) {
     try {
       if (!dto.idGrupo || !dto.mensaje) {

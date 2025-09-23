@@ -14,6 +14,7 @@ import { ResponseStatus } from 'src/common/response';
 export class WhatsappService {
   private readonly logger = new Logger(WhatsappService.name);
   private sesiones: Map<string, Whatsapp> = new Map();
+  private qrs: Map<string, string> = new Map(); // 🔹 guardar QR en memoria
   private rutaTokens = path.resolve(process.env.FOLDER_NAME_TOKEN || 'tokens');
 
   constructor() {
@@ -48,6 +49,7 @@ export class WhatsappService {
           this.logger.warn(`Escanea este QR para la sesión: ${sesion}`);
           console.log(qrAscii);
         }
+        this.qrs.set(sesion, qrBase64);
       },
       statusFind: (estado, sesion) => {
         if (this.sesiones.size === 0) {
@@ -76,6 +78,98 @@ export class WhatsappService {
     return cliente;
 
   }
+
+  /** 🔹 Generar QR en base64 y mantener la sesión viva, validando sesiones existentes */
+  async generarQrBase64Multiples(dto: SessionDto): Promise<{ status: string; statusCode: number; message: string; data?: {} | null; }> {
+    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
+    const mostrarQr: boolean = dto.mostrarQr || false;
+    const sessionPath = path.join(this.rutaTokens, sesion);
+
+    // 1️⃣ Validar si la sesión ya existe en memoria
+    if (this.sesiones.has(sesion)) {
+      const clienteExistente = this.sesiones.get(sesion) as Whatsapp;
+      const qrExistente = this.qrs.get(sesion) || null;
+
+      return {
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.CONFLICT,
+        message: `La sesión '${sesion}' ya está activa.`,
+        data: { qrBase64: qrExistente, pathSesion: sessionPath },
+      };
+    }
+
+    // 2️⃣ Crear carpeta si no existe
+    if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
+
+    this.logger.log(`Generando QR para la sesión: ${sesion} en: ${sessionPath}`);
+
+    return new Promise(async (resolve, reject) => {
+      try {
+        const client = await create({
+          session: sesion,
+          folderNameToken: this.rutaTokens,
+          headless: true,
+          logQR: false,
+          autoClose: 0,
+          catchQR: (qrBase64, qrAscii) => {
+            if (mostrarQr) {
+              this.logger.warn(`Escanea este QR para la sesión: ${sesion}`);
+              console.log(qrAscii);
+            }
+
+            this.qrs.set(sesion, qrBase64);
+
+            resolve({
+              status: ResponseStatus.Success,
+              statusCode: HttpStatus.OK,
+              message: `QR generado y sesión lista para: ${sesion}`,
+              data: { qrBase64, pathSesion: sessionPath }
+            });
+          },
+          statusFind: async (estado) => {
+            this.logger.log(`[${sesion}] Estado: ${estado}`);
+            if (['CONNECTED', 'inChat', 'isLogged'].includes(estado)) {
+              this.sesiones.set(sesion, client);
+            }
+
+            if (['DISCONNECTED', 'CLOSED', 'CONFLICT', 'UNPAIRED'].includes(estado)) {
+              this.logger.warn(`[${sesion}] Estado crítico: ${estado}`);
+              await this.cerrarSesion(sesion);
+            }
+          },
+          puppeteerOptions: {
+            args: ['--no-sandbox', '--disable-setuid-sandbox'],
+          },
+        });
+
+        // Guardar cliente de todas formas
+        this.sesiones.set(sesion, client);
+
+      } catch (error: any) {
+        // 🔹 Error específico de Puppeteer por SingletonLock
+        if (error.message.includes('Failed to create a ProcessSingleton')) {
+          throw new BadRequestException({
+            status: ResponseStatus.Error,
+            statusCode: HttpStatus.CONFLICT,
+            message: `Ya existe una sesión activa con el nombre '${sesion}'. Cierra la sesión existente antes de generar un nuevo QR.`,
+            data: { qrBase64: null, pathSesion: sessionPath },
+          });
+        }
+
+        // 🔹 Otros errores generales
+        this.logger.error(`[${sesion}] Error generando QR: ${error.message}`);
+        throw new BadRequestException({
+          status: ResponseStatus.Error,
+          statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+          qrBase64: null,
+          pathSesion: sessionPath,
+          message: error.message,
+        });
+      }
+
+    });
+  }
+
 
   /** 🔹 Cerrar sesión y eliminar token */
   async cerrarSesion(nombreSesion: string) {
