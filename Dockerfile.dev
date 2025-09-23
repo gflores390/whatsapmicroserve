@@ -1,0 +1,50 @@
+FROM node:23-slim
+
+# Instalar dependencias de Chromium
+RUN apt-get update && apt-get install -y \
+    chromium \
+    libglib2.0-0 \
+    libnspr4 \
+    libnss3 \
+    libdbus-1-3 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libxkbcommon-x11-0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libcairo2 \
+    libpango-1.0-0 \
+    libgtk-3-0 \
+    libasound2 \
+    libappindicator3-1 \
+    libu2f-udev \
+    fonts-liberation \
+    fonts-freefont-ttf \
+    xdg-utils \
+    tzdata \
+    procps \
+    && ln -snf /usr/share/zoneinfo/America/La_Paz /etc/localtime \
+    && echo "America/La_Paz" > /etc/timezone \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV TZ=America/La_Paz
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV NODE_ENV=development
+
+WORKDIR /app
+
+# Instalar dependencias de forma determinística
+COPY package*.json ./
+RUN npm ci
+
+# Copiar código fuente
+COPY . .
+
+EXPOSE 3000
+
+# Ejecutar NestJS en modo desarrollo (watch mode)
+CMD ["npm", "run", "start:dev"]
