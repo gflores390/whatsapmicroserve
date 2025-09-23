@@ -7,12 +7,15 @@ import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages'
 import { CrearComunidadDto, DesactivaComunidadDto } from './dto/create-community';
 import { ResponseStatus } from 'src/common/response';
 import { SessionDto } from './dto/session.dto';
+import { ApiResponse, ApiTags } from '@nestjs/swagger';
 
+@ApiTags('whatsapp')
 @Controller('whatsapp')
 export class WhatsappController {
   constructor(private readonly whatsappService: WhatsappService) { }
 
   @Post('iniciar-sesion')
+  @ApiResponse({ status: 200, description: 'Sesión iniciada exitosamente' })
   async iniciarSesion(@Res() res, @Body() sessionDto: SessionDto) {
     try {
       const sesionReal = sessionDto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
