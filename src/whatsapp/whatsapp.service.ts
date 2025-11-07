@@ -10,7 +10,9 @@ import * as qrcode from 'qrcode';
 import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
-import { EnviarMensajeDto } from './dto/send-message.dto';
+import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
+import { SessionDto } from './dto/session.dto';
+import { error } from 'console';
 
 interface SessionData {
   sock: WASocket;
@@ -40,17 +42,17 @@ export class WhatsappService {
     });
   }
 
-  async iniciarSessionQR(sessionName: string, qrBase64?: boolean) {
+  async iniciarSessionQR(sessionDto: SessionDto) {
     try {
-      await this.validateSessionName(sessionName);
-      if (this.sessions.has(sessionName)) {
-        throw new Error(`La sesión "${sessionName}" ya está activa.`);
+      await this.validateSessionName(String(sessionDto.session));
+      if (this.sessions.has(String(sessionDto.session))) {
+        throw new Error(`La sesión "${sessionDto.session}" ya está activa.`);
       }
     } catch (error) {
-      this.logger.error(`[${sessionName}] Error al iniciar sesión: ${error.message}`);
+      this.logger.error(`[${sessionDto.session}] Error al iniciar sesión: ${error.message}`);
       throw error;
     }
-    return this.createSession(sessionName, qrBase64 || false);
+    return this.createSession(String(sessionDto.session), sessionDto.qrBase64 || false);
   }
 
   private async createSession(sessionName: string, returnQRBase64: boolean) {
@@ -141,6 +143,61 @@ export class WhatsappService {
       if (!session) throw new Error(`La sesión "${dto.sesion}" no está activa.`);
       const jid = `${dto.codigoPais}${dto.numeroDestino}@s.whatsapp.net`;
       // const jid = dto.numeroDestino.endsWith('@s.whatsapp.net') ? dto.numeroDestino : `${dto.numeroDestino.replace(/\D/g, '')}@s.whatsapp.net`;
+      await session.sock.sendMessage(jid, { text: dto.mensaje });
+      this.logger.log(`Mensaje enviado desde "${dto.sesion}" a ${jid}`);
+    } catch (error) {
+      this.logger.error(`Error al enviar mensaje desde "${dto.sesion}": ${error.message}`);
+      throw error;
+    }
+  }
+
+
+  async buscarGrupoPorNombre(sessionName: string, nombreGrupo: string) {
+    try {
+      const session = this.sessions.get(sessionName);
+      if (!session) throw new Error(`La sesión "${sessionName}" no está activa.`);
+
+      // 🔹 Obtiene todos los grupos donde el usuario está
+      const grupos = await session.sock.groupFetchAllParticipating();
+      const lista = Object.values(grupos);
+
+      // 🔹 Normalizar texto (para comparar sin acentos ni mayúsculas)
+      const normalize = (s?: string) =>
+        s
+          ? s
+            .normalize('NFD') // eliminar acentos
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/["'“”‘’]/g, '')
+            .replace(/[^\p{L}\p{N}\s]/gu, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase()
+          : '';
+
+      const grupoEncontrado = lista.find(g =>
+        normalize(g.subject).includes(normalize(nombreGrupo))
+      );
+
+      if (!grupoEncontrado) {
+        throw new Error;
+      }
+
+      return {
+        id: grupoEncontrado.id,
+        nombre: grupoEncontrado.subject,
+      };
+    } catch (error) {
+      this.logger.error(`Error al buscar grupo "${nombreGrupo}" en sesión "${sessionName}": ${error.message}`);
+      throw error;
+    }
+  }
+
+  async enviarMensajeAGrupo(dto: EnviarMensajeGrupoDto) {
+    try {
+      const session = this.sessions.get(String(dto.sesion || process.env.WP_SESSION_NAME));
+      this.logger.debug(`Sesión obtenida: ${dto.sesion}`);
+      if (!session) throw new Error(`La sesión "${dto.sesion}" no está activa.`);
+      const jid = dto.idGrupo;
       await session.sock.sendMessage(jid, { text: dto.mensaje });
       this.logger.log(`Mensaje enviado desde "${dto.sesion}" a ${jid}`);
     } catch (error) {

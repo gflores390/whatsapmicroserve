@@ -29,6 +29,6 @@ export class SessionDto {
 
     // @IsNotEmpty({ message: 'El tipo es obligatorio.' })
     @IsOptional()
-    @IsString({ message: 'El tipo debe ser texto válido.' })
-    tipo?: TipoSession;
+    @IsBoolean({ message: 'El tipo debe ser booleano.' })
+    qrBase64?: boolean;
 }
