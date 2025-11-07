@@ -14,7 +14,6 @@ export class WhatsappController {
   @ApiResponse({ status: 200, description: 'Sesión iniciada exitosamente' })
   async iniciarSesion(@Res() res, @Body() sessionDto: SessionDto) {
     try {
-      if (sessionDto.tipo === 'base64') return this.whatsappService.iniciarSessionBase64(String(sessionDto.session));
       await this.whatsappService.iniciarSessionQR(String(sessionDto.session));
       return res.status(HttpStatus.OK).json({
         status: ResponseStatus.Success,
@@ -55,8 +54,22 @@ export class WhatsappController {
   }
 
   @Post('cerrar-sesion')
-  async cerrarSesion(@Body('session') session: string) {
-    return this.whatsappService.closeSession(session);
+  async cerrarSesion(@Res() res, @Body('session') session: string) {
+    try {
+      await this.whatsappService.closeSession(session);
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Sesión ${session} cerrada`,
+      });
+    } catch (error) {
+      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message,
+        error: error
+      });
+    }
   }
 
   @Get('lista-sesiones')

@@ -10,7 +10,7 @@ export class EnviarMensajeDto {
     })
     @IsOptional()
     @IsString({ message: 'La sesión debe ser un texto válido.' })
-    session?: string;
+    sesion?: string;
 
     @ApiProperty({
         default: 591,
