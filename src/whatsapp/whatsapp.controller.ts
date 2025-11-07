@@ -9,6 +9,32 @@ import { SessionDto } from './dto/session.dto';
 export class WhatsappController {
   constructor(private readonly whatsappService: WhatsappService) { }
 
+
+  @Post('iniciar-sesion-qr')
+  @ApiResponse({
+    status: 200,
+    description: 'QR generado para la sesión y mantenida activa'
+  })
+  async generarQrMultiple(@Res() res, @Body() sessionDto: SessionDto) {
+    try {
+      const result = await this.whatsappService.generarQrBase64Multiples(sessionDto);
+
+      return res.status(HttpStatus.OK).json({
+        status: ResponseStatus.Success,
+        statusCode: HttpStatus.OK,
+        message: `Sesión ${sessionDto.session} iniciada`,
+        data: result
+      });
+    } catch (error) {
+      return res.status(error.status || HttpStatus.INTERNAL_SERVER_ERROR).json({
+        status: ResponseStatus.Error,
+        statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: error.message || 'Error generando QR',
+        error,
+      });
+    }
+  }
+
   // Un único endpoint para iniciar sesión
   @Post('iniciar-sesion')
   @ApiResponse({ status: 200, description: 'Sesión iniciada exitosamente' })

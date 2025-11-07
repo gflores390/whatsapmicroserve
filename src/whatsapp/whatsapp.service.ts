@@ -41,6 +41,30 @@ export class WhatsappService {
       return resolve(true);
     });
   }
+  async generarQrBase64Multiples(sessionDto: SessionDto) {
+    const sessionName = sessionDto.session || process.env.WP_SESSION_NAME;
+
+    // Inicia la sesión si aún no existe
+    if (!this.sessions.has(String(sessionName))) {
+      await this.iniciarSessionQR({ ...sessionDto, qrBase64: true });
+    }
+
+    // Espera a que se genere el QR
+    for (let i = 0; i < 10; i++) {
+      const qr = this.pendingQRCodes.get(String(sessionName));
+      if (qr) {
+        this.pendingQRCodes.delete(String(sessionName));
+        return {
+          qrBase64: qr,
+        };
+      }
+      await new Promise((res) => setTimeout(res, 500));
+    }
+
+    throw new Error(`No se pudo generar el QR para la sesión "${sessionName}"`);
+  }
+
+
 
   async iniciarSessionQR(sessionDto: SessionDto) {
     try {
