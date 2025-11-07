@@ -127,22 +127,13 @@ export class WhatsappService {
 
       sock.ev.on('creds.update', saveCreds);
       this.sessions.set(sessionName, { sock, saveCreds });
-
-      // return {
-      //   status: 'success',
-      //   message: `Sesión "${sessionName}" inicializada.`,
-      //   ...(returnQRBase64 ? { qr: this.pendingQRCodes.get(sessionName) ?? null } : {}),
-      // };
     } catch (error) {
       this.logger.error(`Error al inicializar sesión [${sessionName}]:`, error);
       throw error;
-      // return { status: 'error', message: error.message };
     }
   }
 
-  /**
-   * Envía mensaje
-   */
+
   async enviarMensaje(dto: EnviarMensajeDto) {
     try {
       const session = this.sessions.get(String(dto.sesion || process.env.WP_SESSION_NAME));
@@ -158,16 +149,10 @@ export class WhatsappService {
     }
   }
 
-  /**
-   * Lista sesiones activas
-   */
   listSessions() {
     return Array.from(this.sessions.keys());
   }
 
-  /**
-   * Cierra sesión y elimina carpeta
-   */
   async closeSession(sessionName: string) {
     try {
       const session = this.sessions.get(sessionName);
@@ -192,7 +177,7 @@ export class WhatsappService {
     if (!fs.existsSync(basePath)) return;
 
     const dirs = fs.readdirSync(basePath);
-    if (dirs.length > 0) this.logger.log(`♻️ Restaurando ${dirs.length} sesión(es) previa(s)...`);
+    if (dirs.length > 0) this.logger.log(`Restaurando ${dirs.length} sesión(es) previa(s)...`);
 
     for (const dir of dirs) {
       const sessionPath = path.join(basePath, dir);
