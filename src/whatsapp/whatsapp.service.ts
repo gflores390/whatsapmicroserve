@@ -67,8 +67,13 @@ export class WhatsappService {
 
 
   async iniciarSessionQR(sessionDto: SessionDto) {
+
+    const { session } = sessionDto;
+    if (!sessionDto.session) {
+      sessionDto.session = process.env.WP_SESSION_NAME;
+    }
     try {
-      await this.validateSessionName(String(sessionDto.session));
+      await this.validateSessionName(String(sessionDto.session || process.env.WP_SESSION_NAME));
       if (this.sessions.has(String(sessionDto.session))) {
         throw new Error(`La sesión "${sessionDto.session}" ya está activa.`);
       }
@@ -161,6 +166,10 @@ export class WhatsappService {
 
 
   async enviarMensaje(dto: EnviarMensajeDto) {
+    const { sesion } = dto;
+    if (!dto.sesion) {
+      dto.sesion = process.env.WP_SESSION_NAME;
+    }
     try {
       const session = this.sessions.get(String(dto.sesion || process.env.WP_SESSION_NAME));
       this.logger.debug(`Sesión obtenida: ${dto.sesion}`);
