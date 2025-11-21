@@ -1,455 +1,280 @@
-import { BadRequestException, HttpStatus, Injectable, Logger } from '@nestjs/common';
-import { create, Whatsapp } from '@wppconnect-team/wppconnect';
+import makeWASocket, {
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
+  WASocket,
+} from '@whiskeysockets/baileys';
+import { Boom } from '@hapi/boom';
+import * as qrcode from 'qrcode';
+import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { EnviarMensajeDto, EnviarMensajeGrupoDto } from './dto/send-message.dto';
-import { EnviarArchivoDto } from './dto/send-file.dto';
-import { AgregarParticipantesDto, CrearGrupoDto, PromoteParticipantDto } from './dto/create-group.dto';
-import { EscucharMensajesDto, ObtenerReporteDto } from './dto/listener-messages';
-import { CrearComunidadDto, DesactivaComunidadDto } from './dto/create-community';
 import { SessionDto } from './dto/session.dto';
-import { ResponseStatus } from 'src/common/response';
+import { error } from 'console';
+
+interface SessionData {
+  sock: WASocket;
+  saveCreds: () => Promise<void>;
+}
 
 @Injectable()
 export class WhatsappService {
-  private readonly logger = new Logger(WhatsappService.name);
-  private sesiones: Map<string, Whatsapp> = new Map();
-  private qrs: Map<string, string> = new Map(); // 🔹 guardar QR en memoria
-  private rutaTokens = path.resolve(process.env.FOLDER_NAME_TOKEN || 'tokens');
-
+  private readonly logger = new Logger('WhatsappService');
+  private sessions: Map<string, SessionData> = new Map();
+  private pendingQRCodes: Map<string, string> = new Map(); // QR temporal Base64
+  private rutaTokens = path.resolve(String(process.env.FOLDER_NAME_TOKEN));
   constructor() {
-    this.restaurarSesiones();
+    this.restoreSessions();
   }
 
-  /** Restaurar sesiones guardadas al iniciar servidor */
-  private async restaurarSesiones() {
-    if (!fs.existsSync(this.rutaTokens)) fs.mkdirSync(this.rutaTokens, { recursive: true });
-    const carpetas = fs.readdirSync(this.rutaTokens);
-    for (const carpeta of carpetas) {
-      await this.iniciarSesion({ sesion: carpeta, mostrarQr: false });
-    }
-  }
-
-  /**  Iniciar sesión */
-  async iniciarSesion(dto: SessionDto): Promise<Whatsapp> {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    const mostrarQr: boolean = dto.mostrarQr || false;
-
-    if (this.sesiones.has(sesion)) {
-      const cliente = this.sesiones.get(sesion) as Whatsapp;
-      return cliente;
-    }
-
-    this.logger.log(`Iniciando sesión: ${sesion}`);
-
-    const cliente = await create({
-      session: sesion,
-      catchQR: (qrBase64, qrAscii) => {
-        if (mostrarQr || process.env.WP_LOG_QR === 'true') {
-          this.logger.warn(`Escanea este QR para la sesión: ${sesion}`);
-          console.log(qrAscii);
-        }
-        this.qrs.set(sesion, qrBase64);
-      },
-      statusFind: (estado, sesion) => {
-        if (this.sesiones.size === 0) {
-          this.logger.log('No hay sesiones activas.');
-          return;
-        }
-        this.logger.log('Sesiones activas:');
-        this.sesiones.forEach((_, sesion) => {
-          this.logger.log(`- Sesión: ${sesion}, Estado: ${estado}`);
-        });
-      },
-      folderNameToken: this.rutaTokens,
-      headless: true,
-      puppeteerOptions: {
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage',
-          '--disable-background-timer-throttling',
-          '--disable-renderer-backgrounding',
-          '--disable-infobars'
-        ],
-      },
-    });
-    this.sesiones.set(sesion, cliente);
-    return cliente;
-
-  }
-
-  /** 🔹 Generar QR en base64 y mantener la sesión viva, validando sesiones existentes */
-  async generarQrBase64Multiples(dto: SessionDto): Promise<{ status: string; statusCode: number; message: string; data?: {} | null; }> {
-    const sesion: string = dto.sesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    const mostrarQr: boolean = dto.mostrarQr || false;
-    const sessionPath = path.join(this.rutaTokens, sesion);
-
-    // 1️⃣ Validar si la sesión ya existe en memoria
-    if (this.sesiones.has(sesion)) {
-      const clienteExistente = this.sesiones.get(sesion) as Whatsapp;
-      const qrExistente = this.qrs.get(sesion) || null;
-
-      return {
-        status: ResponseStatus.Error,
-        statusCode: HttpStatus.CONFLICT,
-        message: `La sesión '${sesion}' ya está activa.`,
-        data: { qrBase64: qrExistente, pathSesion: sessionPath },
-      };
-    }
-
-    // 2️⃣ Crear carpeta si no existe
-    if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
-
-    this.logger.log(`Generando QR para la sesión: ${sesion} en: ${sessionPath}`);
-
-    return new Promise(async (resolve, reject) => {
-      try {
-        const client = await create({
-          session: sesion,
-          folderNameToken: this.rutaTokens,
-          headless: true,
-          logQR: false,
-          autoClose: 0,
-          catchQR: (qrBase64, qrAscii) => {
-            if (mostrarQr) {
-              this.logger.warn(`Escanea este QR para la sesión: ${sesion}`);
-              console.log(qrAscii);
-            }
-
-            this.qrs.set(sesion, qrBase64);
-
-            resolve({
-              status: ResponseStatus.Success,
-              statusCode: HttpStatus.OK,
-              message: `QR generado y sesión lista para: ${sesion}`,
-              data: { qrBase64, pathSesion: sessionPath }
-            });
-          },
-          statusFind: async (estado) => {
-            this.logger.log(`[${sesion}] Estado: ${estado}`);
-            if (['CONNECTED', 'inChat', 'isLogged'].includes(estado)) {
-              this.sesiones.set(sesion, client);
-            }
-
-            if (['DISCONNECTED', 'CLOSED', 'CONFLICT', 'UNPAIRED'].includes(estado)) {
-              this.logger.warn(`[${sesion}] Estado crítico: ${estado}`);
-              await this.cerrarSesion(sesion);
-            }
-          },
-          puppeteerOptions: {
-            args: ['--no-sandbox', '--disable-setuid-sandbox'],
-          },
-        });
-
-        // Guardar cliente de todas formas
-        this.sesiones.set(sesion, client);
-
-      } catch (error: any) {
-        // 🔹 Error específico de Puppeteer por SingletonLock
-        if (error.message.includes('Failed to create a ProcessSingleton')) {
-          throw new BadRequestException({
-            status: ResponseStatus.Error,
-            statusCode: HttpStatus.CONFLICT,
-            message: `Ya existe una sesión activa con el nombre '${sesion}'. Cierra la sesión existente antes de generar un nuevo QR.`,
-            data: { qrBase64: null, pathSesion: sessionPath },
-          });
-        }
-
-        // 🔹 Otros errores generales
-        this.logger.error(`[${sesion}] Error generando QR: ${error.message}`);
-        throw new BadRequestException({
-          status: ResponseStatus.Error,
-          statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-          qrBase64: null,
-          pathSesion: sessionPath,
-          message: error.message,
-        });
+  private validateSessionName(sessionName: string): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      if (!sessionName || typeof sessionName !== 'string') {
+        return reject(new Error('El nombre de la sesión es inválido.'));
       }
-
+      // Solo letras, números, guiones y guion bajo
+      if (!/^[a-zA-Z0-9_-]+$/.test(sessionName)) {
+        return reject(new Error('El nombre de la sesión solo puede contener letras, números, guiones y guion bajo.'));
+      }
+      return resolve(true);
     });
   }
+  async generarQrBase64Multiples(sessionDto: SessionDto) {
+    const sessionName = sessionDto.session || process.env.WP_SESSION_NAME;
 
-
-  /** 🔹 Cerrar sesión y eliminar token */
-  async cerrarSesion(nombreSesion: string) {
-    const sesion: string = nombreSesion || process.env.WP_SESSION_NAME || 'sesion-default';
-    const cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-
-    if (cliente) {
-      await cliente.close();
-      this.sesiones.delete(sesion);
-      const carpetaSesion = path.join(this.rutaTokens, sesion);
-      if (fs.existsSync(carpetaSesion)) fs.rmSync(carpetaSesion, { recursive: true, force: true });
-      this.logger.log(`Sesión ${sesion} cerrada y eliminada`);
+    // Inicia la sesión si aún no existe
+    if (!this.sessions.has(String(sessionName))) {
+      await this.iniciarSessionQR({ ...sessionDto, qrBase64: true });
     }
-  }
 
-  /** Servicio para verificar estado de sesión */
-  async verificarSesion(sessionDto: SessionDto): Promise<boolean> {
-    const sesion = sessionDto.sesion || 'sesion-undefined';
-    const cliente = this.sesiones.get(sesion);
-    if (!cliente) return false;
-    try {
-      const res = await cliente.isConnected();
-      return res;
-    } catch (err) {
-      return false;
+    // Espera a que se genere el QR
+    for (let i = 0; i < 10; i++) {
+      const qr = this.pendingQRCodes.get(String(sessionName));
+      if (qr) {
+        this.pendingQRCodes.delete(String(sessionName));
+        return {
+          qrBase64: qr,
+        };
+      }
+      await new Promise((res) => setTimeout(res, 500));
     }
+
+    throw new Error(`No se pudo generar el QR para la sesión "${sessionName}"`);
   }
 
-  /** 🔹 Enviar mensaje de texto */
-  async enviarMensaje(dto: EnviarMensajeDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    const codigo = dto.codigoPais || 591;
-    const destino = this.normalizarNumero(dto.numeroDestino, codigo);
-    await cliente.sendText(destino, dto.mensaje);
-  }
 
-  async sessionActiva(session: string | undefined): Promise<Whatsapp> {
+
+  async iniciarSessionQR(sessionDto: SessionDto) {
+
+    const { session } = sessionDto;
+    if (!sessionDto.session) {
+      sessionDto.session = process.env.WP_SESSION_NAME;
+    }
     try {
-      const sesion = session || process.env.WP_SESSION_NAME || 'sesion-default';
-      let cliente: Whatsapp | undefined = this.sesiones.get(sesion);
-      if (!cliente) cliente = await this.iniciarSesion({ sesion: sesion, mostrarQr: false });
-      return cliente;
+      await this.validateSessionName(String(sessionDto.session || process.env.WP_SESSION_NAME));
+      if (this.sessions.has(String(sessionDto.session))) {
+        throw new Error(`La sesión "${sessionDto.session}" ya está activa.`);
+      }
     } catch (error) {
-      throw new BadRequestException({
-        message: `Error verificando sesión: ${error}`,
-        statusCode: HttpStatus.BAD_REQUEST
-      });
+      this.logger.error(`[${sessionDto.session}] Error al iniciar sesión: ${error.message}`);
+      throw error;
     }
+    return this.createSession(String(sessionDto.session), sessionDto.qrBase64 || false);
   }
 
-  //  todo: no probado
-  /** 🔹 Enviar archivo */
-  async enviarArchivo(dto: EnviarArchivoDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    const destino = this.normalizarNumero(dto.numeroDestino);
-    await cliente.sendFile(destino, dto.urlArchivo, 'archivo', dto.descripcion || '');
-  }
+  private async createSession(sessionName: string, returnQRBase64: boolean) {
+    try {
+      const sessionPath = path.join(this.rutaTokens, sessionName);
+      if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
 
-  /** 🔹 Buscar grupo por nombre con normalización seguro */
-  async buscarGrupoPorNombre(nombreSesion: string | undefined, nombreGrupo: string) {
-    let cliente = await this.sessionActiva(nombreSesion);
+      const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
+      const { version } = await fetchLatestBaileysVersion();
 
-    // Esperamos un momento para asegurar que la lista de grupos se actualizó
-    await new Promise(res => setTimeout(res, 1500));
+      // const customLogger = {
+      //   info: (msg: string) => this.logger.log(`[${sessionName}] ${msg}`),
+      //   warn: (msg: string) => this.logger.warn(`[${sessionName}] ${msg}`),
+      //   error: (msg: string) => this.logger.error(`[${sessionName}] ${msg}`),
+      //   debug: (msg: string) => this.logger.debug?.(msg) ?? this.logger.log(msg),
+      //   trace: () => { },
+      //   fatal: () => { },
+      //   level: 'info',
+      //   child: () => customLogger,
+      // };
 
-    const normalize = (s?: string) =>
-      s
-        ? s
-          .normalize('NFD') // quitar acentos
-          .replace(/[\u0300-\u036f]/g, '')
-          .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '') // quitar emojis
-          .replace(/["'“”‘’]/g, '')
-          .replace(/[^\p{L}\p{N}\s]/gu, '') // solo letras, números y espacios
-          .replace(/\s+/g, ' ')
-          .trim()
-          .toLowerCase()
-        : '';
-
-    // 🔹 Ahora usamos listChats en lugar de getAllGroups
-    const chats = await cliente.listChats();
-    const grupos = chats.filter(chat => chat.isGroup);
-
-    const grupoEncontrado = grupos.find(g => g.name && normalize(g.name).includes(normalize(nombreGrupo)));
-
-    if (!grupoEncontrado) {
-      throw new BadRequestException({ exito: false, mensaje: 'Grupo no encontrado' });
-    }
-
-    return {
-      estado: HttpStatus.OK,
-      mensaje: { id: grupoEncontrado.id._serialized, nombre: grupoEncontrado.name }
-    };
-  }
-
-  /** 🔹 Enviar mensaje a grupo */
-  async enviarMensajeAGrupo(dto: EnviarMensajeGrupoDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    await cliente.sendText(dto.idGrupo, dto.mensaje);
-  }
-
-
-  /** 🔹 Crear grupo */
-  async crearGrupo(dto: CrearGrupoDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    console.log('session: ', cliente.session);
-    const codigo = dto.codigoPais || 591;
-    const participantes = dto.participantes.map(num => this.normalizarNumero(num, codigo));
-    const administradores = dto.administradores.map(num => this.normalizarNumero(num, codigo));
-
-    const admins = await cliente.createGroup(dto.nombreGrupo, administradores);
-    const idGrupo = admins.gid._serialized;
-    await Promise.allSettled(
-      Object.values(admins.participants)
-        .map(p => this.promoverParticipante({ idGrupo, participantId: p.wid }))
-    );
-
-    if (dto.descripcion) {
-      try {
-        await cliente.setGroupDescription(idGrupo, dto.descripcion);
-      } catch (error) {
-        this.logger.warn(`No se pudo establecer la descripción del grupo: ${error}`);
-      }
-    }
-    const inviteLink = await cliente.getGroupInviteLink(idGrupo);
-    await Promise.allSettled(
-      participantes.map(p =>
-        this.agregarParticipantes({ sesion: dto.sesion, idGrupo, participantes: [p], nombreGrupo: dto.nombreGrupo, enlaceGrupo: inviteLink })
-      )
-    );
-    if (dto.salir) {
-      await cliente.leaveGroup(idGrupo);
-    }
-    return { inviteLink, idGrupo };
-  }
-
-  /** 🔹 Agregar participantes a un grupo existente */
-  async agregarParticipantes(dto: AgregarParticipantesDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    const codigo = dto.codigoPais || 591;
-    const numerosNormalizados = dto.participantes.map(num => this.normalizarNumero(num, codigo));
-    // let errores = 0;
-    for (const numero of numerosNormalizados) {
-      const alv = await cliente.addParticipant(dto.idGrupo, numero);
-      for (const [_, data] of Object.entries(alv)) {
-        const { code } = data;
-        if (code !== 200)
-          await this.enviarMensaje({
-            sesion: dto.sesion,
-            numeroDestino: numero,
-            mensaje: `No se pudo agregar al grupo ${dto.nombreGrupo}. Únete usando este enlace: ${dto.enlaceGrupo || 'enlace no proporcionado'}`,
-          });
-      }
-    }
-  }
-
-  /** 🔹 Normalizar número a formato WhatsApp */
-  private normalizarNumero(numero: string, codigo = 591): string {
-    if (numero.includes('@c.us')) return numero;
-    if (numero.startsWith(codigo.toString())) return `${numero}@c.us`;
-    return `${codigo}${numero}@c.us`;
-  }
-
-
-  // todo solo funciona con -> 198114057126134@lid
-  /** 🔹 Promover participante a administrador */
-  async promoverParticipante(dto: PromoteParticipantDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    await cliente.promoteParticipant(dto.idGrupo, dto.participantId);
-  }
-
-  // todo: muestra todos las respuestas jejejej no esta bien validado pero sirve
-  /** 🔹 Escuchar mensajes entrantes en tiempo real */
-  async escucharMensajes(dto: EscucharMensajesDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    // Listener en tiempo real
-    cliente.onMessage(async (message) => {
-      try {
-        const remitente = message.sender;
-        const id = remitente.id;
-        const nombre = remitente.pushname || remitente.shortName || 'Sin nombre';
-        const numero = id.replace('@c.us', '');
-        const grupo = message.chatId;
-        const mensaje = message.body;
-        const tipo = message.isGroupMsg ? 'GRUPO' : 'CHAT';
-
-        if (dto.contactos && message.isGroupMsg) return;
-        if (dto.grupos && !message.isGroupMsg) return;
-        this.logger.log(`[${tipo}: ${grupo}] ${nombre} (${numero}) → ${mensaje}`);
-      } catch (error) {
-        this.logger.error(`Error procesando mensaje: ${error}`);
-      }
-    });
-  }
-
-
-  // todo: por ver aun falta optimizarlo con typeScrip
-  async generarReporteGrupo(dto: ObtenerReporteDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-
-    const grupoId = dto.grupoId;
-    if (!grupoId) throw new Error('Debe enviar el id del grupo');
-
-    const fecha = dto.fecha ? new Date(dto.fecha) : new Date();
-    const horaHasta = dto.horaHasta ? dto.horaHasta.split(':') : null;
-
-    // Inicio y fin del día
-    const inicioDia = new Date(fecha);
-    inicioDia.setHours(0, 0, 0, 0);
-
-    const finDia = new Date(fecha);
-    if (horaHasta) {
-      finDia.setHours(Number(horaHasta[0]), Number(horaHasta[1]), 59, 999);
-    } else {
-      finDia.setHours(23, 59, 59, 999);
-    }
-
-    // Traer todos los mensajes del grupo
-    const mensajes = await cliente.getMessages(grupoId);
-
-    // Filtrar mensajes por fecha y hora
-    const mensajesFiltrados = mensajes.filter(m => {
-      const timestamp = new Date(m.t * 1000);
-      return timestamp >= inicioDia && timestamp <= finDia;
-    });
-
-    // Agrupar mensajes por remitente
-    const reporte: Record<string, any> = {};
-    mensajesFiltrados.forEach(m => {
-      const sender: any = m.sender; // evitar problemas de TS
-      let id: string;
-      let numero: string;
-
-      // Detectar id correctamente
-      if (typeof sender.id === 'string') {
-        id = sender.id;
-      } else if (sender.id?._serialized) {
-        id = sender.id._serialized;
-      } else {
-        id = 'desconocido';
-      }
-
-      numero = id.includes('@c.us') ? id.replace('@c.us', '') : id;
-      const nombre = sender.pushname || sender.shortName || 'Sin nombre';
-
-      if (!reporte[id]) {
-        reporte[id] = { nombre, numero, mensajes: [] };
-      }
-
-      // Capturar body o caption
-      const contenido = m.type === 'chat' ? m.body : m.caption || '';
-
-      reporte[id].mensajes.push({
-        mensaje: contenido,
-        tipo: m.type, // chat, image, document, video, etc.
-        hora: new Date(m.t * 1000).toISOString(),
-      });
-    });
-
-    // Devolver como array para JSON
-    return Object.values(reporte);
-  }
-
-  async crearComunidad(dto: CrearComunidadDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    const resultado = await cliente.createCommunity(dto.nombreComunidad, dto.descripcion, dto.groupsIds);
-    if (!resultado) {
-      return {
-        status: ResponseStatus.Error,
-        statusCode: HttpStatus.BAD_REQUEST,
-        message: 'No se pudo crear la comunidad.',
-        error: resultado
+      const customLogger = {
+        info: () => { }, // silencia los logs "info" de Baileys
+        warn: () => { }, // silencia advertencias internas
+        error: (msg: string) => this.logger.error(`[${sessionName}] ${msg}`),
+        debug: () => { },
+        trace: () => { },
+        fatal: () => { },
+        level: 'silent',
+        child: () => customLogger,
       };
+
+
+      const sock = makeWASocket({
+        version,
+        printQRInTerminal: !returnQRBase64,
+        auth: {
+          creds: state.creds,
+          keys: makeCacheableSignalKeyStore(state.keys, customLogger),
+        },
+        browser: ['WhatsApp TeamPSG', 'Sistemas', '1.0.0'],
+        logger: customLogger,
+      });
+
+      sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+        if (qr) {
+          if (returnQRBase64) {
+            const qrBase64 = await qrcode.toDataURL(qr);
+            this.pendingQRCodes.set(sessionName, qrBase64);
+          } else {
+            const qrcodeTerminal = require('qrcode-terminal');
+            this.logger.log(`[${sessionName}] Escanea el siguiente código QR:`);
+            qrcodeTerminal.generate(qr, { small: true });
+          }
+        }
+
+        if (connection === 'close') {
+          const reason = new Boom(lastDisconnect?.error)?.output?.statusCode;
+          if (reason === DisconnectReason.loggedOut) {
+            this.logger.warn(`Sesión "${sessionName}" cerrada. Tokens eliminados.`);
+            fs.rmSync(sessionPath, { recursive: true, force: true });
+            this.sessions.delete(sessionName);
+          } else {
+            this.logger.warn(`Sesión "${sessionName}" desconectada. Intentando reconexión...`);
+            await this.createSession(sessionName, returnQRBase64);
+          }
+        } else if (connection === 'open') {
+          this.logger.log(`Sesión "${sessionName}" conectada correctamente.`);
+          this.pendingQRCodes.delete(sessionName);
+        }
+
+      });
+
+      sock.ev.on('creds.update', saveCreds);
+      this.sessions.set(sessionName, { sock, saveCreds });
+    } catch (error) {
+      this.logger.error(`Error al inicializar sesión [${sessionName}]:`, error);
+      throw error;
     }
-    // return {resultado. };
   }
 
-  async desactivaComunidad(dto: DesactivaComunidadDto) {
-    let cliente = await this.sessionActiva(dto.sesion);
-    await cliente.deactivateCommunity(dto.communityId);
+
+  async enviarMensaje(dto: EnviarMensajeDto) {
+    const { sesion } = dto;
+    if (!dto.sesion) {
+      dto.sesion = process.env.WP_SESSION_NAME;
+    }
+    try {
+      const session = this.sessions.get(String(dto.sesion || process.env.WP_SESSION_NAME));
+      this.logger.debug(`Sesión obtenida: ${dto.sesion}`);
+      if (!session) throw new Error(`La sesión "${dto.sesion}" no está activa.`);
+      const jid = `${dto.codigoPais}${dto.numeroDestino}@s.whatsapp.net`;
+      // const jid = dto.numeroDestino.endsWith('@s.whatsapp.net') ? dto.numeroDestino : `${dto.numeroDestino.replace(/\D/g, '')}@s.whatsapp.net`;
+      await session.sock.sendMessage(jid, { text: dto.mensaje });
+      this.logger.log(`Mensaje enviado desde "${dto.sesion}" a ${jid}`);
+    } catch (error) {
+      this.logger.error(`Error al enviar mensaje desde "${dto.sesion}": ${error.message}`);
+      throw error;
+    }
+  }
+
+
+  async buscarGrupoPorNombre(sessionName: string, nombreGrupo: string) {
+    try {
+      const session = this.sessions.get(sessionName);
+      if (!session) throw new Error(`La sesión "${sessionName}" no está activa.`);
+
+      // 🔹 Obtiene todos los grupos donde el usuario está
+      const grupos = await session.sock.groupFetchAllParticipating();
+      const lista = Object.values(grupos);
+
+      // 🔹 Normalizar texto (para comparar sin acentos ni mayúsculas)
+      const normalize = (s?: string) =>
+        s
+          ? s
+            .normalize('NFD') // eliminar acentos
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/["'“”‘’]/g, '')
+            .replace(/[^\p{L}\p{N}\s]/gu, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase()
+          : '';
+
+      const grupoEncontrado = lista.find(g =>
+        normalize(g.subject).includes(normalize(nombreGrupo))
+      );
+
+      if (!grupoEncontrado) {
+        throw new Error;
+      }
+
+      return {
+        id: grupoEncontrado.id,
+        nombre: grupoEncontrado.subject,
+      };
+    } catch (error) {
+      this.logger.error(`Error al buscar grupo "${nombreGrupo}" en sesión "${sessionName}": ${error.message}`);
+      throw error;
+    }
+  }
+
+  async enviarMensajeAGrupo(dto: EnviarMensajeGrupoDto) {
+    try {
+      const session = this.sessions.get(String(dto.sesion || process.env.WP_SESSION_NAME));
+      this.logger.debug(`Sesión obtenida: ${dto.sesion}`);
+      if (!session) throw new Error(`La sesión "${dto.sesion}" no está activa.`);
+      const jid = dto.idGrupo;
+      await session.sock.sendMessage(jid, { text: dto.mensaje });
+      this.logger.log(`Mensaje enviado desde "${dto.sesion}" a ${jid}`);
+    } catch (error) {
+      this.logger.error(`Error al enviar mensaje desde "${dto.sesion}": ${error.message}`);
+      throw error;
+    }
+  }
+
+  listSessions() {
+    return Array.from(this.sessions.keys());
+  }
+
+  async closeSession(sessionName: string) {
+    try {
+      const session = this.sessions.get(sessionName);
+      if (session) {
+        session.sock.end(undefined);
+        this.sessions.delete(sessionName);
+        const sessionPath = path.join(this.rutaTokens, sessionName);
+        if (fs.existsSync(sessionPath)) {
+          fs.rmSync(sessionPath, { recursive: true, force: true });
+          this.logger.warn(`Sesión "${sessionName}" cerrada.`);
+          this.logger.log(`Carpeta eliminada: ${sessionPath}`);
+        }
+      }
+    } catch (error) {
+      this.logger.error(`Error al cerrar sesión [${sessionName}]: ${error.message}`);
+      throw error;
+    }
+  }
+
+  private async restoreSessions() {
+    const basePath = this.rutaTokens;
+    if (!fs.existsSync(basePath)) return;
+
+    const dirs = fs.readdirSync(basePath);
+    if (dirs.length > 0) this.logger.log(`Restaurando ${dirs.length} sesión(es) previa(s)...`);
+
+    for (const dir of dirs) {
+      const sessionPath = path.join(basePath, dir);
+      if (fs.lstatSync(sessionPath).isDirectory()) {
+        await this.createSession(dir, false);
+      }
+    }
   }
 
 }
-

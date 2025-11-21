@@ -19,7 +19,7 @@ export class EnviarMensajeDto {
     })
     @IsOptional()
     @IsNumber({}, { message: 'El código de país debe ser un número.' })
-    codigoPais?: number = 591; // por defecto Bolivia
+    codigoPais?: number = 591;
 
 
     @ApiProperty({
@@ -39,7 +39,10 @@ export class EnviarMensajeDto {
     @IsNotEmpty({ message: 'El mensaje es obligatorio.' })
     @IsString({ message: 'El mensaje debe ser texto válido.' })
     mensaje: string;
+
 }
+
+
 
 export class EnviarMensajeGrupoDto {
 

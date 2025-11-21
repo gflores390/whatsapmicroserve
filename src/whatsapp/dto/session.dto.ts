@@ -1,6 +1,12 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { IsBoolean, IsOptional, IsString } from "class-validator";
+import { IsBoolean, IsNotEmpty, IsOptional, IsString } from "class-validator";
 
+
+
+export enum TipoSession {
+    QR_CONSOLA = 'qr',
+    QR_BASE64 = 'base64',
+}
 export class SessionDto {
 
     @ApiProperty({
@@ -10,14 +16,19 @@ export class SessionDto {
     })
     @IsOptional()
     @IsString({ message: 'La sesión debe ser un texto válido.' })
-    sesion?: string;
+    session?: string;
 
     @ApiProperty({
         default: false,
         description: 'Indica si se debe mostrar el QR en la consola.',
         required: false,
     })
+    // @IsOptional()
+    // @IsBoolean({ message: 'El valor debe ser booleano.' })
+    // mostrarQr: boolean = false;
+
+    // @IsNotEmpty({ message: 'El tipo es obligatorio.' })
     @IsOptional()
-    @IsBoolean({ message: 'El valor debe ser booleano.' })
-    mostrarQr: boolean = false;
+    @IsBoolean({ message: 'El tipo debe ser booleano.' })
+    qrBase64?: boolean;
 }
